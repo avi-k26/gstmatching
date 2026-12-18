@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AK GSTR-2B vs Books-Invoice/Credit Note Matching Utility</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:#f3f5f9;color:#1f2937}
+header{background:#203764;color:#fff;padding:16px 24px}header h1{margin:0;font-size:20px}header p{margin:4px 0 0;font-size:13px;opacity:.85}
+main{max-width:1200px;margin:0 auto;padding:20px}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 3px rgba(0,0,0,.08);padding:18px;margin-bottom:18px}
+.card h2{margin:0 0 12px;font-size:16px;color:#203764}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.drop{border:2px dashed #9aa8c7;border-radius:10px;padding:18px;text-align:center;background:#f8faff;cursor:pointer}
+.drop.ok{border-color:#2e7d32;background:#eef8ef}.drop b{display:block;margin-bottom:6px}.drop small{color:#555;word-break:break-all}
+label{font-size:13px}select,input[type=text]{padding:6px 8px;border:1px solid #c8cfdc;border-radius:6px;font-size:13px}
+.btn{background:#203764;color:#fff;border:0;border-radius:6px;padding:9px 16px;font-size:14px;cursor:pointer;margin:4px 6px 4px 0}
+.btn.g{background:#2e7d32}.btn.o{background:#b45309}
+.map{width:100%;border-collapse:collapse;font-size:13px}.map td,.map th{padding:6px;border-bottom:1px solid #eee;text-align:left}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.stat{border-radius:8px;padding:12px;background:#f1f4fa}.stat .n{font-size:22px;font-weight:700}.stat .l{font-size:12px;color:#555}
+.m{color:#006100}.u{color:#9c0006}
+.tabs button{border:1px solid #c8cfdc;background:#fff;padding:7px 12px;border-radius:6px 6px 0 0;cursor:pointer;margin-right:4px}
+.tabs button.act{background:#203764;color:#fff;border-color:#203764}
+.tblwrap{overflow:auto;max-height:480px;border:1px solid #e3e7ef}
+table.data{border-collapse:collapse;font-size:12px;width:100%}table.data th{position:sticky;top:0;background:#203764;color:#fff;padding:6px;white-space:nowrap}
+table.data td{padding:5px 6px;border-bottom:1px solid #eee;white-space:nowrap}
+.tag{padding:2px 8px;border-radius:10px;font-weight:700;font-size:11px}.tag.m{background:#c6efce}.tag.u{background:#ffc7ce}
+.note{font-size:12px;color:#555}#msg{font-size:13px;margin-top:8px}.err{color:#b00020}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+</style></head><body>
+<header><h1>GSTR-2B vs Books (GST Inward) Matching Utility</h1>
+<p>Matches Invoice Numbers &amp; Credit Note Numbers and adds a MATCH STATUS column (MATCHED / UNMATCHED). Runs in your browser - no data leaves your PC (internet needed once to load the Excel library).</p></header>
+<main>
+<div class="card"><h2>Step 1 - Load files</h2>
+<div class="grid">
+ <div class="drop" id="d2b"><b>GSTR-2B file</b><small id="n2b">Click to choose (INVOICE &amp; CREDIT NOTE sheets)</small><input type="file" id="f2b" accept=".xlsx,.xls,.csv" hidden></div>
+ <div class="drop" id="dbk"><b>Books file (GST-INWARD)</b><small id="nbk">Click to choose (purchase register)</small><input type="file" id="fbk" accept=".xlsx,.xls,.csv" hidden></div>
+</div></div>
+<div class="card" id="cfg" style="display:none"><h2>Step 2 - Check sheets &amp; columns (auto-detected)</h2>
+<table class="map" id="maptbl"></table>
+<div style="margin-top:10px">
+ <label><input type="checkbox" checked disabled> Ignore spaces at start/end &amp; upper/lower case</label><br>
+ <label><input type="checkbox" id="oSpecial"> Ignore special characters (/ - . space)</label><br>
+ <label><input type="checkbox" id="oZero"> Ignore leading zeros in numeric parts (CN00098 = CN98)</label>
+</div>
+<div style="margin-top:12px"><button class="btn" id="run">Run Matching</button></div>
+<div id="msg"></div></div>
+<div class="card" id="res" style="display:none"><h2>Step 3 - Results</h2>
+<div class="stats" id="stats"></div>
+<div class="toolbar">
+ <button class="btn g" id="dl2b">Download 2B (with status)</button>
+ <button class="btn g" id="dlbk">Download Books (with status)</button>
+ <button class="btn o" id="dlun">Download Unmatched Report</button>
+</div>
+<div class="tabs" id="tabs"></div>
+<div class="toolbar"><label>Show: <select id="flt"><option value="all">All</option><option value="MATCHED">Matched</option><option value="UNMATCHED">Unmatched</option></select></label>
+<input type="text" id="q" placeholder="Search number / supplier..."><span class="note" id="cnt"></span></div>
+<div class="tblwrap"><table class="data" id="tbl"></table></div>
+<p class="note">Downloaded files keep the original layout, colours, fonts, merged cells and column widths - only the MATCH STATUS column is added (green = MATCHED, red = UNMATCHED).</p>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+(function(){
+const $=id=>document.getElementById(id);
+let raw2b=null,rawbk=null,wb2b=null,wbbk=null,name2b='',namebk='',cfg=[],results=null,curTab=0;
+function pick(dropId,inpId,nameId,cb){
+ $(dropId).onclick=()=>$(inpId).click();
+ $(inpId).onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
+  r.onload=ev=>{try{const u8=new Uint8Array(ev.target.result);const wb=XLSX.read(u8,{type:'array',cellDates:false});
+   $(nameId).textContent=f.name;$(dropId).classList.add('ok');cb(wb,f.name,u8);}catch(err){alert('Cannot read file: '+err.message);}};
+  r.readAsArrayBuffer(f);};
+}
+pick('d2b','f2b','n2b',(wb,n,u)=>{wb2b=wb;name2b=n;raw2b=u;prepare();});
+pick('dbk','fbk','nbk',(wb,n,u)=>{wbbk=wb;namebk=n;rawbk=u;prepare();});
+const rows=ws=>{const a=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:'',blankrows:true});const g=XLSX.utils.decode_range(ws['!ref']||'A1');a.r0=g.s.r;a.c0=g.s.c;return a;};
+const s=v=>String(v==null?'':v).trim();
+function detect(aoa,patterns){
+ for(let r=0;r<Math.min(aoa.length,25);r++){const row=aoa[r];
+  for(let c=0;c<row.length;c++){const t=s(row[c]).toLowerCase();if(patterns.some(p=>t===p))return{hr:r,col:c};}}
+ for(let r=0;r<Math.min(aoa.length,25);r++){const row=aoa[r];
+  for(let c=0;c<row.length;c++){const t=s(row[c]).toLowerCase();if(patterns.some(p=>t.includes(p)))return{hr:r,col:c};}}
+ return null;
+}
+function headers(aoa,hr){const top=aoa[hr]||[],up=hr>0?aoa[hr-1]:[];const n=Math.max(top.length,(up||[]).length);
+ const out=[];for(let c=0;c<n;c++){const u=s(up&&up[c]);const t=s(top[c]);out.push(t||u||('Column '+XLSX.utils.encode_col(c)));}return out;}
+const P2B=['invoice number','note number','credit note number','debit note number','invoice no','note no'];
+const PBK=['invoice number','invoice no','invoice no.','bill number','bill no'];
+function prepare(){
+ if(!wb2b||!wbbk)return;
+ cfg=[];
+ wb2b.SheetNames.forEach(sn=>{const aoa=rows(wb2b.Sheets[sn]);const d=detect(aoa,P2B);
+  if(d)cfg.push({side:'2B',sheet:sn,aoa,hr:d.hr,col:d.col,hdr:headers(aoa,d.hr),use:true});});
+ wbbk.SheetNames.forEach(sn=>{const aoa=rows(wbbk.Sheets[sn]);const d=detect(aoa,PBK);
+  if(d)cfg.push({side:'BOOKS',sheet:sn,aoa,hr:d.hr,col:d.col,hdr:headers(aoa,d.hr),use:true});});
+ [['2B',wb2b],['BOOKS',wbbk]].forEach(([side,wb])=>{if(!cfg.some(x=>x.side===side)){const sn=wb.SheetNames[0],aoa=rows(wb.Sheets[sn]);
+  cfg.push({side,sheet:sn,aoa,hr:0,col:0,hdr:headers(aoa,0),use:true});}});
+ drawMap();
+ $('cfg').style.display='block';$('res').style.display='none';$('msg').textContent='';
+}
+function drawMap(){
+ let h='<tr><th>Use</th><th>File</th><th>Sheet</th><th>Header row</th><th>Number column</th><th>Data rows</th></tr>';
+ cfg.forEach((c,i)=>{const opts=c.hdr.map((t,j)=>`<option value="${j}" ${j===c.col?'selected':''}>${XLSX.utils.encode_col(j+c.aoa.c0)} - ${esc(t)}</option>`).join('');
+  h+=`<tr><td><input type="checkbox" data-u="${i}" ${c.use?'checked':''}></td><td>${c.side==='2B'?'GSTR-2B':'Books'}</td><td>${esc(c.sheet)}</td>
+  <td><input type="text" size="3" data-h="${i}" value="${c.hr+1+c.aoa.r0}"></td><td><select data-c="${i}">${opts}</select></td><td>${countData(c)}</td></tr>`;});
+ $('maptbl').innerHTML=h;
+ $('maptbl').querySelectorAll('[data-u]').forEach(e=>e.onchange=()=>cfg[+e.dataset.u].use=e.checked);
+ $('maptbl').querySelectorAll('[data-c]').forEach(e=>e.onchange=()=>{cfg[+e.dataset.c].col=+e.value;drawMap();});
+ $('maptbl').querySelectorAll('[data-h]').forEach(e=>e.onchange=()=>{const c=cfg[+e.dataset.h];const v=parseInt(e.value,10)-c.aoa.r0;
+  if(v>=1&&v<=c.aoa.length){c.hr=v-1;c.hdr=headers(c.aoa,c.hr);drawMap();}else e.value=c.hr+1+c.aoa.r0;});
+}
+function countData(c){let n=0;for(let r=c.hr+1;r<c.aoa.length;r++)if(s(c.aoa[r][c.col]))n++;return n;}
+function esc(t){return String(t).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));}
+function norm(v){let t=s(v).toUpperCase();if(!t)return'';
+ if($('oSpecial').checked)t=t.replace(/[^A-Z0-9]/g,'');
+ if($('oZero').checked)t=t.replace(/(^|[^0-9])0+(?=[0-9])/g,'$1');
+ return t;}
+$('run').onclick=()=>{
+ const act=cfg.filter(c=>c.use);
+ if(!act.some(c=>c.side==='2B')||!act.some(c=>c.side==='BOOKS')){$('msg').innerHTML='<span class="err">Select at least one 2B sheet and one Books sheet.</span>';return;}
+ const set={'2B':new Set(),'BOOKS':new Set()};
+ act.forEach(c=>{for(let r=c.hr+1;r<c.aoa.length;r++){const k=norm(c.aoa[r][c.col]);if(k)set[c.side].add(k);}});
+ results=act.map(c=>{const other=set[c.side==='2B'?'BOOKS':'2B'];const out=[];let m=0,u=0;const uniqM=new Set(),uniqAll=new Set();
+  for(let r=c.hr+1;r<c.aoa.length;r++){const k=norm(c.aoa[r][c.col]);if(!k)continue;const ok=other.has(k);
+   out.push({r,st:ok?'MATCHED':'UNMATCHED'});ok?m++:u++;uniqAll.add(k);if(ok)uniqM.add(k);}
+  return{c,out,m,u,uniq:uniqAll.size,uniqM:uniqM.size};});
+ curTab=0;renderStats();renderTabs();$('res').style.display='block';$('msg').textContent='Matching completed.';
+ $('res').scrollIntoView({behavior:'smooth'});
+};
+function renderStats(){
+ $('stats').innerHTML=results.map(x=>`<div class="stat"><div class="l">${x.c.side==='2B'?'GSTR-2B':'Books'} > ${esc(x.c.sheet)}</div>
+ <div class="n"><span class="m">${x.m}</span> / <span class="u">${x.u}</span></div><div class="l">Matched / Unmatched rows - ${x.uniqM} of ${x.uniq} unique numbers matched</div></div>`).join('');
+}
+function renderTabs(){$('tabs').innerHTML=results.map((x,i)=>`<button type="button" data-t="${i}" class="${i===curTab?'act':''}">${x.c.side==='2B'?'2B':'Books'} - ${esc(x.c.sheet)}</button>`).join('');
+ $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{curTab=+b.dataset.t;renderTabs();});
+ renderTable();}
+$('flt').onchange=()=>renderTable();$('q').oninput=()=>renderTable();
+function pickCols(c){const want=c.side==='2B'?['gstin of supplier','trade/legal name','invoice date','note date','invoice value','note value','taxable value']
+ :['supplier gstin','name of supplier','invoice date','voucher number','total invoice amount','taxable value'];
+ const cols=[c.col];want.forEach(w=>{const j=c.hdr.findIndex(h=>h.toLowerCase().startsWith(w));if(j>=0&&!cols.includes(j))cols.push(j);});return cols;}
+function renderTable(){if(!results)return;const x=results[curTab];if(!x)return;const c=x.c,cols=pickCols(c),f=$('flt').value,q=$('q').value.trim().toLowerCase();
+ let list=x.out.filter(o=>f==='all'||o.st===f);
+ if(q)list=list.filter(o=>cols.some(j=>s(c.aoa[o.r][j]).toLowerCase().includes(q)));
+ let h='<tr><th>Row</th>'+cols.map(j=>`<th>${esc(c.hdr[j])}</th>`).join('')+'<th>MATCH STATUS</th></tr>';
+ list.slice(0,1000).forEach(o=>{h+=`<tr><td>${o.r+1+c.aoa.r0}</td>`+cols.map(j=>`<td>${esc(s(c.aoa[o.r][j]))}</td>`).join('')+`<td><span class="tag ${o.st==='MATCHED'?'m':'u'}">${o.st}</span></td></tr>`;});
+ $('tbl').innerHTML=h;$('cnt').textContent=`${list.length} row(s)`+(list.length>1000?' - showing first 1000':'');}
+
+/* ===== Format-preserving XLSX writer: edits only the sheet XML, keeps all original styles ===== */
+const CRC_T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(u){let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=CRC_T[(c^u[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function readZip(u8){const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);let e=-1;
+ for(let i=u8.length-22;i>=Math.max(0,u8.length-65558);i--){if(dv.getUint32(i,true)===0x06054b50){e=i;break;}}
+ if(e<0)throw Error('Not a valid .xlsx file');
+ const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const out=[];
+ for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)throw Error('Corrupt zip directory');
+  const flag=dv.getUint16(p+8,true),method=dv.getUint16(p+10,true),time=dv.getUint16(p+12,true),date=dv.getUint16(p+14,true),
+   crc=dv.getUint32(p+16,true),csize=dv.getUint32(p+20,true),usize=dv.getUint32(p+24,true),nl=dv.getUint16(p+28,true),
+   xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lho=dv.getUint32(p+42,true);
+  const nameBytes=u8.slice(p+46,p+46+nl);const ds=lho+30+dv.getUint16(lho+26,true)+dv.getUint16(lho+28,true);
+  out.push({name:new TextDecoder().decode(nameBytes),nameBytes,flag,method,time,date,crc,csize,usize,data:u8.subarray(ds,ds+csize)});
+  p+=46+nl+xl+cl;}
+ return out;}
+async function streamBytes(u8,tr){return new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(tr)).arrayBuffer());}
+async function entryText(e){const raw=e.method===0?e.data:await streamBytes(e.data,new DecompressionStream('deflate-raw'));return new TextDecoder().decode(raw);}
+async function setEntryText(e,txt){const raw=new TextEncoder().encode(txt);e.data=await streamBytes(raw,new CompressionStream('deflate-raw'));
+ e.method=8;e.crc=crc32(raw);e.usize=raw.length;e.csize=e.data.length;e.flag&=~8;}
+function writeZip(list){const locals=[],cds=[];let off=0;
+ list.forEach(e=>{const f=e.flag&~8;const lh=new Uint8Array(30+e.nameBytes.length);const d=new DataView(lh.buffer);
+  d.setUint32(0,0x04034b50,true);d.setUint16(4,20,true);d.setUint16(6,f,true);d.setUint16(8,e.method,true);d.setUint16(10,e.time,true);
+  d.setUint16(12,e.date,true);d.setUint32(14,e.crc,true);d.setUint32(18,e.csize,true);d.setUint32(22,e.usize,true);
+  d.setUint16(26,e.nameBytes.length,true);d.setUint16(28,0,true);lh.set(e.nameBytes,30);
+  const cd=new Uint8Array(46+e.nameBytes.length);const c=new DataView(cd.buffer);
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,f,true);c.setUint16(10,e.method,true);
+  c.setUint16(12,e.time,true);c.setUint16(14,e.date,true);c.setUint32(16,e.crc,true);c.setUint32(20,e.csize,true);c.setUint32(24,e.usize,true);
+  c.setUint16(28,e.nameBytes.length,true);c.setUint32(42,off,true);cd.set(e.nameBytes,46);
+  locals.push(lh,e.data);cds.push(cd);off+=lh.length+e.data.length;});
+ const cdSize=cds.reduce((a,b)=>a+b.length,0);const eo=new Uint8Array(22);const d=new DataView(eo.buffer);
+ d.setUint32(0,0x06054b50,true);d.setUint16(8,list.length,true);d.setUint16(10,list.length,true);d.setUint32(12,cdSize,true);d.setUint32(16,off,true);
+ const parts=[...locals,...cds,eo];const out=new Uint8Array(off+cdSize+22);let p=0;parts.forEach(x=>{out.set(x,p);p+=x.length;});return out;}
+const unesc=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');
+const attr=(tag,a)=>{const m=tag.match(new RegExp('\\s'+a+'="([^"]*)"'));return m?m[1]:null;};
+function addStyles(st){
+ const pre=(st.match(/<(\w+:)?styleSheet\b/)||[])[1]||'';
+ const addTo=(tag,child,items)=>{const re=new RegExp('<'+pre+tag+'\\b([^>]*?)(\\/?)>');const m=st.match(re);
+  let start=st.indexOf(m[0]);let body,endIdx;
+  if(m[2]==='/'){st=st.replace(m[0],'<'+pre+tag+m[1]+'></'+pre+tag+'>');start=st.indexOf('<'+pre+tag);}
+  const openEnd=st.indexOf('>',start)+1;endIdx=st.indexOf('</'+pre+tag+'>',openEnd);body=st.slice(openEnd,endIdx);
+  const n=(body.match(new RegExp('<'+pre+child+'\\b','g'))||[]).length;
+  let open=st.slice(start,openEnd);open=/\scount="/.test(open)?open.replace(/\scount="\d*"/,' count="'+(n+items.length)+'"'):open.replace(/>$/,' count="'+(n+items.length)+'">');
+  st=st.slice(0,start)+open+body+items.join('')+st.slice(endIdx);return n;};
+ const font=c=>`<${pre}font><${pre}b/><${pre}sz val="11"/><${pre}color rgb="FF${c}"/><${pre}name val="Calibri"/><${pre}family val="2"/></${pre}font>`;
+ const fill=c=>`<${pre}fill><${pre}patternFill patternType="solid"><${pre}fgColor rgb="FF${c}"/><${pre}bgColor indexed="64"/></${pre}patternFill></${pre}fill>`;
+ const f0=addTo('fonts','font',[font('006100'),font('9C0006')]);
+ const fi0=addTo('fills','fill',[fill('C6EFCE'),fill('FFC7CE')]);
+ const xf=(fo,fi)=>`<${pre}xf numFmtId="0" fontId="${fo}" fillId="${fi}" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><${pre}alignment horizontal="center"/></${pre}xf>`;
+ const x0=addTo('cellXfs','xf',[xf(f0,fi0),xf(f0+1,fi0+1)]);
+ return {xml:st,M:x0,U:x0+1};}
+function patchSheet(xml,updates,colIdx,mergeRef){
+ const pre=(xml.match(/<(\w+:)?worksheet\b/)||[])[1]||'';
+ const sdOpen=xml.match(new RegExp('<'+pre+'sheetData\\b[^>]*?(\\/?)>'));
+ if(sdOpen[1]==='/'){xml=xml.replace(sdOpen[0],'<'+pre+'sheetData></'+pre+'sheetData>');}
+ const sdS=xml.indexOf('<'+pre+'sheetData');const innerS=xml.indexOf('>',sdS)+1;const sdE=xml.indexOf('</'+pre+'sheetData>',innerS);const inner=xml.slice(innerS,sdE);
+ const rowRe=new RegExp('<'+pre+'row\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/'+pre+'row>)','g');
+ const rows=[];let last=0,m;while((m=rowRe.exec(inner))){const tag=m[0].slice(0,m[0].indexOf('>')+1);const r=+(attr(tag,'r')||last+1);last=r;rows.push({r,xml:m[0]});}
+ const byR=new Map(rows.map(x=>[x.r,x]));
+ const cellRe=new RegExp('<'+pre+'c\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/'+pre+'c>)','g');
+ const styleOf=(r,c)=>{const row=byR.get(r);if(!row)return '0';let mm;const re=new RegExp(cellRe.source,'g');
+  while((mm=re.exec(row.xml))){const tg=mm[0].slice(0,mm[0].indexOf('>')+1);if(attr(tg,'r')===XLSX.utils.encode_col(c)+r)return attr(tg,'s')||'0';}return '0';};
+ const hs=updates.length?styleOf(updates[0].r,colIdx-1):'0';updates.forEach(u=>{if(u.s==='HDR')u.s=hs;});
+ const col=XLSX.utils.encode_col(colIdx);
+ updates.forEach(u=>{const ref=col+u.r;
+  const cx=u.text===''?`<${pre}c r="${ref}" s="${u.s}"/>`:`<${pre}c r="${ref}" s="${u.s}" t="inlineStr"><${pre}is><${pre}t>${u.text}</${pre}t></${pre}is></${pre}c>`;
+  let row=byR.get(u.r);
+  if(!row){row={r:u.r,xml:`<${pre}row r="${u.r}"></${pre}row>`};byR.set(u.r,row);rows.push(row);}
+  let rx=row.xml;if(/\/>$/.test(rx.slice(0,rx.indexOf('>')+1)))rx=rx.replace(/\/>$/,'></'+pre+'row>');
+  rx=rx.replace(/^(<[^>]*?)\sspans="[^"]*"/,'$1');
+  const oe=rx.indexOf('>')+1,ce=rx.lastIndexOf('</');const head=rx.slice(0,oe),tail=rx.slice(ce);
+  const cells=[];let k=0,mm;const re=new RegExp(cellRe.source,'g');const body=rx.slice(oe,ce);
+  while((mm=re.exec(body))){const tg=mm[0].slice(0,mm[0].indexOf('>')+1);const rr=attr(tg,'r');
+   const ci=rr?XLSX.utils.decode_col(rr.replace(/\d+/g,'')):k;k=ci+1;if(ci!==colIdx)cells.push({ci,x:mm[0]});}
+  cells.push({ci:colIdx,x:cx});cells.sort((a,b)=>a.ci-b.ci);
+  row.xml=head+cells.map(c=>c.x).join('')+tail;});
+ rows.sort((a,b)=>a.r-b.r);
+ xml=xml.slice(0,innerS)+rows.map(r=>r.xml).join('')+xml.slice(sdE);
+ xml=xml.replace(new RegExp('(<'+pre+'dimension\\b[^>]*\\sref=")([^"]*)(")'),(a,p1,ref,p3)=>{try{const d=XLSX.utils.decode_range(ref);if(d.e.c<colIdx)d.e.c=colIdx;return p1+XLSX.utils.encode_range(d)+p3;}catch(e){return a;}});
+ const colsM=xml.match(new RegExp('<'+pre+'cols>([\\s\\S]*?)<\\/'+pre+'cols>'));const n1=colIdx+1;
+ const colTag=`<${pre}col min="${n1}" max="${n1}" width="16" customWidth="1"/>`;
+ if(colsM){const covered=[...colsM[1].matchAll(/min="(\d+)"[^>]*max="(\d+)"/g)].some(q=>+q[1]<=n1&&+q[2]>=n1);
+  if(!covered)xml=xml.replace(colsM[0],colsM[0].replace('</'+pre+'cols>',colTag+'</'+pre+'cols>'));}
+ else xml=xml.replace('<'+pre+'sheetData','<'+pre+'cols>'+colTag+'</'+pre+'cols><'+pre+'sheetData');
+ if(mergeRef&&!xml.includes('"'+mergeRef+'"')){const mc=xml.match(new RegExp('<'+pre+'mergeCells\\b[^>]*>'));
+  if(mc){const cnt=+(attr(mc[0],'count')||0)+1;const nt=mc[0].replace(/\scount="\d*"/,' count="'+cnt+'"');
+   xml=xml.replace(mc[0],nt+`<${pre}mergeCell ref="${mergeRef}"/>`);}}
+ return xml;}
+async function stampOriginal(bytes,side){
+ const ents=readZip(bytes);const get=n=>ents.find(e=>e.name===n);
+ const wbE=ents.find(e=>/^xl\/workbook\.xml$/i.test(e.name));const relE=get('xl/_rels/workbook.xml.rels');
+ const wbx=await entryText(wbE),rel=await entryText(relE);
+ const relMap={};[...rel.matchAll(/<(?:\w+:)?Relationship\b[^>]*>/g)].forEach(m=>{relMap[attr(m[0],'Id')]=attr(m[0],'Target');});
+ const sheetPath={};[...wbx.matchAll(/<(?:\w+:)?sheet\b[^>]*>/g)].forEach(m=>{const id=(m[0].match(/\s\w+:id="([^"]*)"/)||[])[1];let t=relMap[id];if(!t)return;
+  t=t.startsWith('/')?t.slice(1):'xl/'+t;sheetPath[unesc(attr(m[0],'name'))]=t;});
+ const mine=results.filter(r=>r.c.side===side);
+ const stE=get('xl/styles.xml');const st=addStyles(await entryText(stE));await setEntryText(stE,st.xml);
+ for(const x of mine){const e=get(sheetPath[x.c.sheet]);if(!e)continue;const c=x.c,R0=c.aoa.r0,C0=c.aoa.c0;
+  const ws=(side==='2B'?wb2b:wbbk).Sheets[x.c.sheet];const rng=XLSX.utils.decode_range(ws['!ref']||'A1');
+  let sc=c.hdr.findIndex(h=>h.toUpperCase()==='MATCH STATUS');sc=sc<0?rng.e.c+1:sc+C0;
+  const two=c.hr>0&&s((c.aoa[c.hr-1]||[])[c.col]);const hdrRow=(two?c.hr-1:c.hr)+R0+1;
+  const ups=[{r:hdrRow,text:'MATCH STATUS',s:'HDR'}];
+  let merge=null;if(two){ups.push({r:hdrRow+1,text:'',s:'HDR'});const L=XLSX.utils.encode_col(sc);merge=L+hdrRow+':'+L+(hdrRow+1);}
+  x.out.forEach(o=>ups.push({r:o.r+R0+1,text:o.st,s:String(o.st==='MATCHED'?st.M:st.U)}));
+  await setEntryText(e,patchSheet(await entryText(e),ups,sc,merge));}
+ return writeZip(ents);}
+function download(bytes,name){const b=new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();
+ setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1500);}
+const base=n=>n.replace(/\.[^.]+$/,'');
+async function doDl(side){try{$('msg').textContent='Preparing file...';
+ const raw=side==='2B'?raw2b:rawbk;if(!/\.xlsx$/i.test(side==='2B'?name2b:namebk))throw Error('Format-preserving output needs .xlsx input files.');
+ download(await stampOriginal(raw,side),base(side==='2B'?name2b:namebk)+'_Matched.xlsx');$('msg').textContent='File downloaded (original formatting kept).';}
+ catch(err){$('msg').innerHTML='<span class="err">Download failed: '+esc(err.message)+'</span>';}}
+$('dl2b').onclick=()=>doDl('2B');
+$('dlbk').onclick=()=>doDl('BOOKS');
+$('dlun').onclick=()=>{const out=XLSX.utils.book_new();
+ results.forEach(x=>{const c=x.c;const data=[c.hdr.concat(['MATCH STATUS'])];
+  x.out.filter(o=>o.st==='UNMATCHED').forEach(o=>{const row=c.hdr.map((_,j)=>c.aoa[o.r][j]);row.push('UNMATCHED');data.push(row);});
+  const nm=((c.side==='2B'?'2B ':'Books ')+c.sheet).replace(/[\\\/\?\*\[\]:]/g,' ').slice(0,31);
+  XLSX.utils.book_append_sheet(out,XLSX.utils.aoa_to_sheet(data),nm);});
+ XLSX.writeFile(out,'Unmatched_Report.xlsx');};
+})();
+</script>
+</body></html>
